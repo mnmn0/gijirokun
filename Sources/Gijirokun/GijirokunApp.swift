@@ -42,6 +42,7 @@ struct GijirokunApp: App {
 
         Settings {
             SettingsView()
+                .environment(model)
         }
     }
 }
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         if model.recordingPhase == .idle {
             model.store.saveNow()
+            model.backup.backupBeforeQuit()
             return .terminateNow
         }
         Task { @MainActor in
@@ -65,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             model.store.saveNow()
+            model.backup.backupBeforeQuit()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

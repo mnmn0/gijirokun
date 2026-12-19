@@ -15,6 +15,11 @@ enum SettingsKey {
     static let codexModel = "codexModel"
     static let nodePath = "nodePath"
     static let extraInstructions = "extraInstructions"
+    /// ライブラリを自動でバックアップするか(既定はしない)。
+    static let backupEnabled = "backupEnabled"
+    /// バックアップの保存先。空なら iCloud Drive の「ぎじろくん」フォルダ。
+    static let backupFolder = "backupFolder"
+    static let backupLastAt = "backupLastAt"
 }
 
 struct AlertMessage: Identifiable {
@@ -37,6 +42,7 @@ final class AppModel {
 
     let store = LibraryStore()
     let player = AudioPlayerModel()
+    @ObservationIgnored private(set) lazy var backup = BackupController(store: store)
 
     var sidebarSelection: SidebarItem = .all
     var selectedSessionID: UUID?
@@ -81,6 +87,38 @@ final class AppModel {
     init() {
         if let problem = store.problem {
             alert = AlertMessage(title: "保存データの読み込み", detail: problem)
+        }
+        store.onSave = { [weak self] milestone in self?.backup.noteSaved(milestone: milestone) }
+        backup.onFailure = { [weak self] message in
+            self?.alert = AlertMessage(
+                title: "バックアップできませんでした",
+                detail: "\(message)\n保存先は「設定」の「バックアップ」で確認できます。ライブラリ本体はこの Mac に保存されています。")
+        }
+    }
+
+    /// 録音も、文字起こし・翻訳・補正・要約も動いていないか。
+    var isIdle: Bool {
+        recordingPhase == .idle && transcribing.isEmpty && translating.isEmpty && summarizing.isEmpty
+            && correcting.isEmpty
+    }
+
+    /// バックアップの世代でライブラリを置き換える。成功したら、よけた元ファイルの名前を知らせる。
+    func restoreBackup(_ generation: LibraryBackup.Generation) {
+        guard isIdle else {
+            alert = AlertMessage(title: "復元できません", detail: "録音や要約などの処理が終わってから、もう一度お試しください。")
+            return
+        }
+        player.stop()
+        do {
+            let setAside = try backup.restore(generation)
+            if store.session(selectedSessionID) == nil { selectedSessionID = nil }
+            if case .folder(let id) = sidebarSelection, store.folder(id) == nil { sidebarSelection = .all }
+            let kept = setAside.map { "復元前の内容は、ライブラリのフォルダに \($0) として残しています。" } ?? ""
+            alert = AlertMessage(
+                title: "バックアップから復元しました",
+                detail: "\(Format.dateTime(generation.date)) の控えに戻しました。\(kept)")
+        } catch {
+            present("バックアップから復元できませんでした", error)
         }
     }
 

@@ -27,6 +27,16 @@ enum Main {
             }
             application.run()
         }
+        if arguments.first == "--check-backup", arguments.count == 2 {
+            // 開発用: バックアップと復元を、試験用のフォルダだけで通す。設定画面も PNG にする。
+            //   GIJIROKUN_DATA_DIR=<試験用の保存先> GIJIROKUN_BACKUP_DIR=<試験用の控え> Gijirokun --check-backup <出力の接頭辞>
+            let application = NSApplication.shared
+            application.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                exit(await SelfCheck.checkBackup(prefix: arguments[1]) ? 0 : 1)
+            }
+            application.run()
+        }
         if arguments.first == "--check" {
             // 開発用: 画面を出さずに、音声ファイルの文字起こし → 翻訳 → 要約 → Markdown を通しで試す。
             //   Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]
@@ -198,6 +208,132 @@ enum SelfCheck {
             ok = await report("6-existing-row") && ok
         }
         print(ok ? "見切れなし" : "見切れあり")
+        return ok
+    }
+
+    /// バックアップ(世代・スライドの写し・自動の間隔・読めないライブラリの扱い)と復元を確かめる。
+    static func checkBackup(prefix: String) async -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        guard let dataPath = environment["GIJIROKUN_DATA_DIR"], !dataPath.isEmpty,
+            let backupPath = environment["GIJIROKUN_BACKUP_DIR"], !backupPath.isEmpty
+        else {
+            print("--check-backup には GIJIROKUN_DATA_DIR と GIJIROKUN_BACKUP_DIR(どちらも試験用)の指定が必要です")
+            return false
+        }
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: dataPath, isDirectory: true)
+        let destination = URL(fileURLWithPath: backupPath, isDirectory: true)
+        var ok = true
+        func expect(_ condition: Bool, _ label: String) {
+            print("\(condition ? "OK " : "NG ") \(label)")
+            if !condition { ok = false }
+        }
+        func count() -> Int { LibraryBackup.generations(in: destination).count }
+
+        let model = AppModel()
+        expect(model.backup.isEnabled && model.backup.destination?.path == destination.path, "試験用の控えの場所を使う")
+        let folder = model.store.addFolder(named: "動作確認")
+        var first = Session(title: "一つ目のセッション")
+        first.folderID = folder.id
+        first.summary = "要約の本文"
+        model.store.add(first)
+        model.store.add(Session(title: "二つ目のセッション"))
+        let slide = root.appendingPathComponent("slide-source.pdf")
+        try? Data("スライドの中身".utf8).write(to: slide)
+        try? model.store.addSlideFile(slide, to: first.id)
+
+        await model.backup.backupNow()
+        expect(count() == 1 && model.backup.lastError == nil, "最初のバックアップで 1 世代できる")
+        let copiedSlide = LibraryBackup.attachmentsURL(in: destination)
+            .appendingPathComponent(first.id.uuidString).appendingPathComponent("slide-source.pdf")
+        expect(fm.fileExists(atPath: copiedSlide.path), "スライドのファイルが控えに写る")
+        expect(!fm.fileExists(atPath: destination.appendingPathComponent("Recordings").path), "録音は写さない")
+
+        await model.backup.backupNow()
+        expect(count() == 1, "中身が同じなら世代を増やさない")
+
+        // 区切りの保存(saveNow)のあとは、何もしなくても数秒後に写る。
+        try? await Task.sleep(for: .seconds(1.1))
+        model.store.update(first.id) { $0.title = "題名を変えたセッション" }
+        model.store.saveNow()
+        expect(count() == 1, "保存の直後はまだ写さない")
+        try? await Task.sleep(for: .seconds(BackupController.soon + 2))
+        expect(count() == 2, "区切りの保存から数秒で自動的に写る")
+
+        // 編集中の保存(間隔あけ)は、すぐには写さない。
+        try? await Task.sleep(for: .seconds(1.1))
+        model.store.update(first.id) { $0.speaker = "登壇 太郎" }
+        try? await Task.sleep(for: .seconds(BackupController.soon + 2))
+        expect(count() == 2, "編集中の保存だけでは、すぐには写さない")
+        model.backup.backupBeforeQuit()
+        expect(count() == 3, "終了時に、まだ写していない変更を写す")
+
+        // 復元: いちばん古い世代へ戻す。消えたスライドのファイルも戻る。
+        let originalSlide = model.store.attachmentsURL(for: first.id).appendingPathComponent("slide-source.pdf")
+        try? fm.removeItem(at: originalSlide)
+        if let oldest = LibraryBackup.generations(in: destination).last {
+            expect(LibraryBackup.sessionCount(of: oldest) == 2, "世代のセッション数を読める")
+            model.selectedSessionID = first.id
+            model.restoreBackup(oldest)
+            expect(model.store.session(first.id)?.title == "一つ目のセッション", "復元で題名が元に戻る")
+            expect(model.store.session(first.id)?.summary == "要約の本文", "復元で要約が残っている")
+            expect(fm.fileExists(atPath: originalSlide.path), "復元でスライドのファイルが戻る")
+            let aside = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+                .filter { $0.hasPrefix("library.before-restore-") }
+            expect(aside.count == 1, "復元前のライブラリを別名で残す")
+            if let name = aside.first, let data = try? Data(contentsOf: root.appendingPathComponent(name)) {
+                expect(String(decoding: data, as: UTF8.self).contains("登壇 太郎"), "別名で残したファイルに復元前の内容がある")
+            }
+        } else {
+            expect(false, "復元する世代がある")
+        }
+
+        // 読めないライブラリ(空で始まった状態)は、控えに重ねない。
+        let broken = root.appendingPathComponent("broken", isDirectory: true)
+        try? fm.createDirectory(at: broken, withIntermediateDirectories: true)
+        try? Data("{ 壊れた JSON".utf8).write(to: broken.appendingPathComponent(LibraryBackup.libraryFileName))
+        let brokenStore = LibraryStore(rootURL: broken)
+        let brokenBackup = BackupController(store: brokenStore)
+        let before = count()
+        await brokenBackup.backupNow()
+        expect(brokenStore.loadFailed && count() == before && brokenBackup.lastError != nil, "読めないライブラリはバックアップしない")
+
+        // 世代の整理: 新しい 10 件はすべて、それより古いものは 1 日 1 件を 30 日ぶん。
+        let calendar = Calendar.current
+        let base = calendar.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        var many: [LibraryBackup.Generation] = []
+        for day in 0..<45 {
+            for slot in 0..<4 {
+                let date = calendar.date(byAdding: .day, value: -day, to: base)!.addingTimeInterval(Double(-slot) * 600)
+                many.append(.init(url: URL(fileURLWithPath: "/dev/null/\(day)-\(slot)"), date: date))
+            }
+        }
+        let deleted = Set(LibraryBackup.generationsToDelete(many))
+        let kept = many.filter { !deleted.contains($0) }.sorted { $0.date > $1.date }
+        let olderDays = Set(kept.dropFirst(LibraryBackup.recentGenerations).map { calendar.startOfDay(for: $0.date) })
+        expect(
+            kept.count == LibraryBackup.recentGenerations + LibraryBackup.dailyGenerations
+                && olderDays.count == LibraryBackup.dailyGenerations
+                && kept.prefix(LibraryBackup.recentGenerations).elementsEqual(
+                    many.sorted { $0.date > $1.date }.prefix(LibraryBackup.recentGenerations)),
+            "世代の整理(180 件 → \(kept.count) 件)")
+
+        // 設定画面を画面外のウインドウに描いて PNG にする。
+        let host = NSHostingView(rootView: SettingsView().environment(model).environment(\.colorScheme, .light))
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 540, height: 900),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .seconds(1.5))
+        host.layoutSubtreeIfNeeded()
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: "\(prefix)-settings.png"))
+        }
+
+        print(ok ? "すべて通過" : "失敗あり")
         return ok
     }
 

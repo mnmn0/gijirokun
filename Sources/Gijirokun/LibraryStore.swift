@@ -15,11 +15,17 @@ final class LibraryStore {
     private(set) var library = Library()
     /// 読み込み・保存で問題が起きたときの説明。
     var problem: String?
+    /// 保存データを読めず、空のライブラリで始めた状態か。この間はバックアップしない。
+    private(set) var loadFailed = false
+    /// 保存できたときに呼ぶ。引数は、録音・補正・要約などの区切りでの保存かどうか。
+    @ObservationIgnored var onSave: ((_ milestone: Bool) -> Void)?
 
     let rootURL: URL
     var recordingsURL: URL { rootURL.appendingPathComponent("Recordings", isDirectory: true) }
-    private var attachmentsURL: URL { rootURL.appendingPathComponent("Attachments", isDirectory: true) }
-    private var libraryURL: URL { rootURL.appendingPathComponent("library.json") }
+    private var attachmentsURL: URL {
+        rootURL.appendingPathComponent(LibraryBackup.attachmentsDirectoryName, isDirectory: true)
+    }
+    private var libraryURL: URL { rootURL.appendingPathComponent(LibraryBackup.libraryFileName) }
 
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
@@ -52,8 +58,19 @@ final class LibraryStore {
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             let backup = rootURL.appendingPathComponent("library.unreadable-\(stamp).json")
             try? fm.moveItem(at: libraryURL, to: backup)
+            loadFailed = true
             problem = "保存データを読み込めませんでした。元のファイルは \(backup.lastPathComponent) として残しています。(\(error.localizedDescription))"
         }
+    }
+
+    /// ディスクの内容で読み直す(バックアップからの復元のあとに使う)。
+    func reload() {
+        saveTask?.cancel()
+        saveTask = nil
+        library = Library()
+        problem = nil
+        loadFailed = false
+        load()
     }
 
     private func scheduleSave() {
@@ -61,11 +78,16 @@ final class LibraryStore {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            self?.save(milestone: false)
         }
     }
 
+    /// すぐ保存する。録音の終了や要約の完了など、区切りで呼ぶ。
     func saveNow() {
+        save(milestone: true)
+    }
+
+    private func save(milestone: Bool) {
         saveTask?.cancel()
         saveTask = nil
         do {
@@ -74,6 +96,7 @@ final class LibraryStore {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
             try encoder.encode(library).write(to: libraryURL, options: .atomic)
+            onSave?(milestone)
         } catch {
             problem = "保存に失敗しました: \(error.localizedDescription)"
         }
