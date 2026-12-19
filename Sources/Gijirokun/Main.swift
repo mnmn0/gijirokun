@@ -11,7 +11,7 @@ enum Main {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.first == "--check" {
             // 開発用: 画面を出さずに、音声ファイルの文字起こし → 翻訳 → 要約 → Markdown を通しで試す。
-            //   Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize] [--save]
+            //   Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]
             Task { @MainActor in
                 let ok = await SelfCheck.run(Array(arguments.dropFirst()))
                 exit(ok ? 0 : 1)
@@ -26,11 +26,12 @@ enum Main {
 enum SelfCheck {
     static func run(_ arguments: [String]) async -> Bool {
         guard arguments.count >= 2, let language = SpokenLanguage(rawValue: arguments[1]) else {
-            print("使い方: Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize] [--save]")
+            print("使い方: Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]")
             return false
         }
         let url = URL(fileURLWithPath: arguments[0])
         if arguments.contains("--live") { return await runLive(url: url, language: language) }
+        if arguments.contains("--app") { return await runApp(url: url, language: language) }
         let collected = Collector()
         do {
             try await FileTranscriber.transcribe(
@@ -69,31 +70,68 @@ enum SelfCheck {
             }
 
             print(MarkdownExporter.markdown(for: session, folderName: "動作確認"))
-
-            if arguments.contains("--save") {
-                // GIJIROKUN_DATA_DIR で指定したライブラリへ保存する(画面の確認用)。
-                let store = LibraryStore()
-                let name = "\(session.id.uuidString).\(url.pathExtension)"
-                try FileManager.default.copyItem(at: url, to: store.recordingsURL.appendingPathComponent(name))
-                session.audioFileName = name
-                session.folderID = (store.folders.first { $0.name == "動作確認" } ?? store.addFolder(named: "動作確認")).id
-                store.add(session)
-                // スライドの紐付けと、フォルダごとの書き出しも通しておく。
-                try store.addSlideFile(url, to: session.id)
-                store.addSlideURL(URL(string: "https://example.com/slides")!, title: "発表資料", to: session.id)
-                store.saveNow()
-                let exported = try MarkdownExporter.export(
-                    store.sessions(in: .all),
-                    folderNameFor: { store.folder($0.folderID)?.name },
-                    slideURL: { store.url(for: $1, in: $0.id) },
-                    named: "書き出し", into: store.rootURL)
-                print("保存先: \(store.rootURL.path)\n書き出し先: \(exported.path)")
-            }
             return true
         } catch {
             print("失敗: \(error.localizedDescription) (\(error))")
             return false
         }
+    }
+
+    /// アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 要約 → 書き出し)を、画面なしで通す。
+    /// 本番のライブラリを汚さないよう、GIJIROKUN_DATA_DIR の指定を必須にしている。
+    private static func runApp(url: URL, language: SpokenLanguage) async -> Bool {
+        guard ProcessInfo.processInfo.environment["GIJIROKUN_DATA_DIR"]?.isEmpty == false else {
+            print("--app には GIJIROKUN_DATA_DIR(試験用の保存先)の指定が必要です")
+            return false
+        }
+        let model = AppModel()
+        let folder = model.store.addFolder(named: "動作確認")
+        model.sidebarSelection = .folder(folder.id)
+
+        func settle(_ label: String) async {
+            var waited = 0.0
+            while !(model.transcribing.isEmpty && model.translating.isEmpty && model.summarizing.isEmpty) {
+                try? await Task.sleep(for: .milliseconds(200))
+                waited += 0.2
+                if waited > 600 { print("時間切れ: \(label)"); return }
+            }
+        }
+
+        guard let id = model.importAudio([url], language: language).first else {
+            print("失敗: \(model.alert?.detail ?? "取り込めませんでした")")
+            return false
+        }
+        await settle("文字起こし")
+        model.translate(id)
+        await settle("日本語訳")
+        model.summarize(id)
+        await settle("要約")
+
+        guard let session = model.store.session(id) else { return false }
+        let translated = session.segments.filter { $0.translation?.isEmpty == false }.count
+        let groups = SentenceGrouper.groups(for: session.segments).count
+        print("区切り \(session.segments.count) / 文 \(groups) / 訳 \(translated) / 要約 \(session.summary.count) 文字 / 題名「\(session.title)」")
+        if let alert = model.alert { print("警告: \(alert.title): \(alert.detail)") }
+
+        do {
+            try model.store.addSlideFile(url, to: id)
+            model.addSlideURL("example.com/slides", title: "発表資料", to: id)
+            let exported = try MarkdownExporter.export(
+                model.store.sessions(in: .folder(folder.id)),
+                folderNameFor: { model.store.folder($0.folderID)?.name },
+                slideURL: { model.store.url(for: $1, in: $0.id) },
+                named: "書き出し", into: model.store.rootURL)
+            model.store.saveNow()
+            print("書き出し先: \(exported.path)")
+        } catch {
+            print("失敗: \(error.localizedDescription)")
+            return false
+        }
+
+        let reloaded = LibraryStore().session(id)
+        return model.alert == nil && session.hasTranscript && !session.summary.isEmpty
+            && (!language.needsTranslation || translated == groups)
+            && reloaded?.segments.count == session.segments.count
     }
 
     /// 録音と同じ経路(形式変換 → m4a 保存 → 逐次認識)に、マイクの代わりにファイルの音声を流す。

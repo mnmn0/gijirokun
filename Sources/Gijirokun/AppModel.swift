@@ -227,9 +227,14 @@ final class AppModel {
         panel.message = "文字起こしする音声ファイルを選んでください(\(language.displayName)として認識します)"
         panel.prompt = "取り込む"
         guard panel.runModal() == .OK else { return }
+        importAudio(panel.urls, language: language)
+    }
 
-        var lastID: UUID?
-        for source in panel.urls {
+    /// 音声ファイルをライブラリへコピーし、文字起こしを始める。作ったセッションの ID を返す。
+    @discardableResult
+    func importAudio(_ sources: [URL], language: SpokenLanguage) -> [UUID] {
+        var imported: [UUID] = []
+        for source in sources {
             var session = Session(title: source.deletingPathExtension().lastPathComponent)
             session.titleIsAuto = false
             session.language = language
@@ -250,12 +255,13 @@ final class AppModel {
             session.audioFileName = name
             store.add(session)
             transcribe(session.id)
-            lastID = session.id
+            imported.append(session.id)
         }
-        if let lastID {
+        if let last = imported.last {
             searchText = ""
-            selectedSessionID = lastID
+            selectedSessionID = last
         }
+        return imported
     }
 
     /// 保存してある音声から文字起こしをやり直す。`language` を渡すとその言語に切り替える。
@@ -343,10 +349,9 @@ final class AppModel {
             await runTranslation(id, includeIncomplete: includeIncomplete, automatic: automatic)
             guard !Task.isCancelled else { return }
             translationTasks[id] = nil
+            translating.remove(id)
             if let again = translationRerun.removeValue(forKey: id) {
                 translate(id, includeIncomplete: again, automatic: automatic)
-            } else {
-                translating.remove(id)
             }
         }
     }

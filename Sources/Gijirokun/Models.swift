@@ -69,6 +69,30 @@ struct Session: Codable, Identifiable, Hashable {
     var hasTranscript: Bool { !segments.isEmpty }
 }
 
+extension Session {
+    init(title: String) {
+        self.title = title
+    }
+
+    /// 古い library.json に無い項目は既定値で補う。項目を足しても既存のデータを読めるようにするため。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "無題")
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        titleIsAuto = try c.decodeIfPresent(Bool.self, forKey: .titleIsAuto) ?? false
+        speaker = try c.decodeIfPresent(String.self, forKey: .speaker) ?? ""
+        folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? createdAt
+        duration = try c.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
+        language = try c.decodeIfPresent(SpokenLanguage.self, forKey: .language) ?? .japanese
+        segments = try c.decodeIfPresent([TranscriptSegment].self, forKey: .segments) ?? []
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        summarizedAt = try c.decodeIfPresent(Date.self, forKey: .summarizedAt)
+        audioFileName = try c.decodeIfPresent(String.self, forKey: .audioFileName)
+        slides = try c.decodeIfPresent([SlideAttachment].self, forKey: .slides) ?? []
+    }
+}
+
 /// カンファレンスやイベント単位のまとまり。
 struct SessionFolder: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -79,6 +103,15 @@ struct SessionFolder: Codable, Identifiable, Hashable {
 struct Library: Codable {
     var folders: [SessionFolder] = []
     var sessions: [Session] = []
+}
+
+extension Library {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        folders = try c.decodeIfPresent([SessionFolder].self, forKey: .folders) ?? []
+        sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
+    }
 }
 
 enum Format {

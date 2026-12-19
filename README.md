@@ -81,4 +81,11 @@ swift build
 GIJIROKUN_HELPER_DIR=codex-helper .build/debug/Gijirokun --check talk.m4a en-US --summarize
 ```
 
-`GIJIROKUN_DATA_DIR` を指定すると、保存先を差し替えて本番のライブラリに触れずに試せる。
+`--app` は、アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 要約 → フォルダ書き出し)を通す。
+本番のライブラリを汚さないよう、試験用の保存先を `GIJIROKUN_DATA_DIR` で指定する。
+
+```bash
+GIJIROKUN_DATA_DIR=/tmp/gijirokun-test GIJIROKUN_HELPER_DIR=codex-helper .build/debug/Gijirokun --check talk.m4a en-US --app
+```
+
+`GIJIROKUN_DATA_DIR` はアプリの起動時にも効く(`open --env GIJIROKUN_DATA_DIR=... build/ぎじろくん.app`)。
