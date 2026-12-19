@@ -157,20 +157,34 @@ enum TranscriptCorrector {
     }
 }
 
-/// 紐付けた PDF スライドから、固有名詞の手がかりにする文字を取り出す。
+/// 紐付けた PDF スライドから文字を取り出す。補正では表記の手がかり、要約では内容の資料として使う。
 enum SlideTextExtractor {
-    static func text(from urls: [URL], limit: Int = 6000) -> String {
+    /// 補正に渡す量。表記の手がかりが取れれば足りる。
+    static let correctionLimit = 6000
+    /// 要約に渡す量。スライド全体を読ませたいので多めにする。
+    static let summaryLimit = 40000
+
+    /// - Parameter pageMarkers: true なら各ページの先頭に `[p.3]` のような印を付ける。
+    static func text(from urls: [URL], limit: Int, pageMarkers: Bool = false) -> String {
         var parts: [String] = []
         var remaining = limit
-        for url in urls where url.isFileURL && url.pathExtension.lowercased() == "pdf" {
-            guard remaining > 0, let document = PDFDocument(url: url), let string = document.string else { continue }
-            let compact = string.split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
-            let piece = String(compact.prefix(remaining))
-            parts.append(piece)
-            remaining -= piece.count
+        let pdfs = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }
+        for url in pdfs {
+            guard remaining > 0, let document = PDFDocument(url: url) else { continue }
+            if pdfs.count > 1 {
+                parts.append("【\(url.lastPathComponent)】")
+            }
+            for index in 0..<document.pageCount {
+                guard remaining > 0, let string = document.page(at: index)?.string else { continue }
+                let compact = string.split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                guard !compact.isEmpty else { continue }
+                let piece = String((pageMarkers ? "[p.\(index + 1)]\n\(compact)" : compact).prefix(remaining))
+                parts.append(piece)
+                remaining -= piece.count
+            }
         }
         return parts.joined(separator: "\n")
     }

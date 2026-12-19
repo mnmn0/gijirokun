@@ -87,7 +87,7 @@ struct SessionDetailView: View {
             } description: {
                 Text(
                     session.hasTranscript
-                        ? "Codex がセッションの概要・要点・キーワード・学びを日本語でまとめます。"
+                        ? "Codex がセッションの概要・要点・キーワード・学びを日本語でまとめます。PDF のスライドを紐付けておくと、その内容も使います。"
                         : "文字起こしができると要約できます。")
             } actions: {
                 Button("Codex で要約する") { model.summarize(sessionID) }

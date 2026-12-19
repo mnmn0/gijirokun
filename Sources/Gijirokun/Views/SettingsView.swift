@@ -48,7 +48,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("補正と要約のときは、文字起こしの全文を Codex(OpenAI)へ送信します。補正では、紐付けた PDF スライドの文字も表記の手がかりとして送ります。")
+                Text("補正と要約のときは、文字起こしの全文を Codex(OpenAI)へ送信します。紐付けた PDF スライドの文字も、表記の手がかりと要約の資料として送ります。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

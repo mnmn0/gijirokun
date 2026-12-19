@@ -253,7 +253,9 @@ final class AppModel {
         let chunkCharacters = correctionChunkCharacters
 
         // 固有名詞の手がかり: 既にある要約と、紐付けた PDF スライドの文字。
-        var reference = SlideTextExtractor.text(from: session.slides.compactMap { store.url(for: $0, in: id) })
+        var reference = SlideTextExtractor.text(
+            from: session.slides.compactMap { store.url(for: $0, in: id) },
+            limit: SlideTextExtractor.correctionLimit)
         if !session.summary.isEmpty {
             reference = "【これまでの要約】\n\(String(session.summary.prefix(2000)))\n\n" + reference
         }
@@ -556,13 +558,21 @@ final class AppModel {
         else { return }
         let folderName = store.folder(session.folderID)?.name
         let options = codexOptions
-        summarizing[id] = "Codex を起動しています…"
+        // 紐付けた PDF スライドの文字も、内容の資料として渡す。
+        let slideURLs = session.slides.compactMap { store.url(for: $0, in: id) }
+        summarizing[id] = slideURLs.isEmpty ? "Codex を起動しています…" : "スライドを読んでいます…"
 
         summaryTasks[id] = Task {
             var failure: Error?
             do {
+                // ページ数の多い PDF でも画面を止めないよう、読み取りは裏で行う。
+                let slideText = await Task.detached {
+                    SlideTextExtractor.text(
+                        from: slideURLs, limit: SlideTextExtractor.summaryLimit, pageMarkers: true)
+                }.value
+                guard !Task.isCancelled else { return }
                 let result = try await CodexSummarizer.summarize(
-                    session: session, folderName: folderName, options: options,
+                    session: session, folderName: folderName, slideText: slideText, options: options,
                     onProgress: { text in
                         Task { @MainActor in
                             if self.summarizing[id] != nil { self.summarizing[id] = Self.progressLine(text) }
