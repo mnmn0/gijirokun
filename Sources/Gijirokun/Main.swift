@@ -133,6 +133,9 @@ enum SelfCheck {
             return false
         }
         await settle("文字起こし")
+        let audioRemains = model.store.session(id).flatMap { model.store.audioURL(for: $0) } != nil
+        let recordingsLeft = (try? FileManager.default.contentsOfDirectory(atPath: model.store.recordingsURL.path).count) ?? -1
+        print("録音ファイル: \(audioRemains ? "残っている" : "消去済み")(Recordings に \(recordingsLeft) 件)")
         if let slide {
             do { try model.store.addSlideFile(slide, to: id) } catch { print("失敗: \(error.localizedDescription)") }
         }
@@ -177,6 +180,7 @@ enum SelfCheck {
 
         let reloaded = LibraryStore().session(id)
         return model.alert == nil && session.hasTranscript && !session.summary.isEmpty
+            && !audioRemains && recordingsLeft == 0
             && (!language.needsTranslation || translated == groups)
             && reloaded?.segments.count == session.segments.count
     }

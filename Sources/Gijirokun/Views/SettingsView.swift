@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.autoTranslate) private var autoTranslate = true
     @AppStorage(SettingsKey.autoSummarize) private var autoSummarize = false
     @AppStorage(SettingsKey.autoCorrect) private var autoCorrect = false
+    @AppStorage(SettingsKey.discardAudio) private var discardAudio = true
     @AppStorage(SettingsKey.codexModel) private var codexModel = ""
     @AppStorage(SettingsKey.nodePath) private var nodePath = ""
     @AppStorage(SettingsKey.extraInstructions) private var extraInstructions = ""
@@ -20,6 +21,10 @@ struct SettingsView: View {
                 }
                 Toggle("英語のセッションに日本語訳を付ける", isOn: $autoTranslate)
                 Text("文字起こしと翻訳は、この Mac の中だけで処理されます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("文字起こしが済んだら録音を自動で消す", isOn: $discardAudio)
+                Text("消した録音はゴミ箱に入らず、再生と文字起こしのやり直しはできなくなります。何も認識できなかったときは消しません。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -181,6 +181,19 @@ final class LibraryStore {
         update(sessionID) { $0.slides.removeAll { $0.id == slideID } }
     }
 
+    /// 録音ファイルを完全に消し(ゴミ箱には入れない)、セッションから外す。消せたら true。
+    @discardableResult
+    func discardAudio(for sessionID: UUID) -> Bool {
+        guard let session = session(sessionID), let url = audioURL(for: session) else { return false }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            return false
+        }
+        update(sessionID) { $0.audioFileName = nil }
+        return true
+    }
+
     // MARK: - セッション
 
     func add(_ session: Session) {

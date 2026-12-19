@@ -10,6 +10,8 @@ enum SettingsKey {
     static let autoTranslate = "autoTranslate"
     static let autoSummarize = "autoSummarize"
     static let autoCorrect = "autoCorrect"
+    /// 文字起こしが済んだら録音ファイルを消すか(既定は消す)。
+    static let discardAudio = "discardAudio"
     static let codexModel = "codexModel"
     static let nodePath = "nodePath"
     static let extraInstructions = "extraInstructions"
@@ -92,6 +94,7 @@ final class AppModel {
     private var autoTranslate: Bool { defaults.object(forKey: SettingsKey.autoTranslate) as? Bool ?? true }
     private var autoSummarize: Bool { defaults.bool(forKey: SettingsKey.autoSummarize) }
     private var autoCorrect: Bool { defaults.bool(forKey: SettingsKey.autoCorrect) }
+    private var discardAudio: Bool { defaults.object(forKey: SettingsKey.discardAudio) as? Bool ?? true }
     private var codexOptions: CodexSummarizer.Options {
         CodexSummarizer.Options(
             model: defaults.string(forKey: SettingsKey.codexModel) ?? "",
@@ -218,7 +221,12 @@ final class AppModel {
 
     /// 文字起こしが出そろったあとの自動処理。
     private func afterTranscription(_ id: UUID) {
+        // 何も認識できなかったときは、言語を変えてやり直せるよう録音を残す。
         guard let session = store.session(id), session.hasTranscript else { return }
+        if discardAudio {
+            if let url = store.audioURL(for: session), player.loadedURL == url { player.stop() }
+            store.discardAudio(for: id)
+        }
         if autoCorrect {
             // 補正が済んでから、直した本文で翻訳と要約をする。
             correctTranscript(id, thenContinue: true)
