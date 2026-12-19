@@ -23,6 +23,11 @@
    - または、ターミナルで `xattr -dr com.apple.quarantine /Applications/ぎじろくん.app` を実行する。
 
 録音・文字起こし・日本語訳は、これだけで動く。補正と要約には、さらに Node.js と Codex へのログインが必要(下の「必要なもの」)。
+Codex を入れていなければ、同梱のものでログインできる。
+
+```bash
+/Applications/ぎじろくん.app/Contents/Resources/codex-helper/node_modules/.bin/codex login
+```
 
 ## 必要なもの
 

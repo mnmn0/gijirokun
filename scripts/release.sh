@@ -87,7 +87,11 @@ xattr -dr com.apple.quarantine /Applications/ぎじろくん.app
 
 - macOS 26 以降、Apple シリコンの Mac
 - 録音・文字起こし・日本語訳は、これだけで動く(初回にマイクと音声認識の許可を求められる)。
-- 補正と要約には、さらに [Node.js](https://nodejs.org/) 18 以降と、Codex へのログイン(\`codex login\`)が必要。
+- 補正と要約には、さらに [Node.js](https://nodejs.org/) 18 以降と、Codex へのログインが必要。Codex を入れていなければ、同梱のものでログインできる。
+
+\`\`\`bash
+/Applications/ぎじろくん.app/Contents/Resources/codex-helper/node_modules/.bin/codex login
+\`\`\`
 
 ## 同梱しているもの
 

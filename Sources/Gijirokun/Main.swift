@@ -144,7 +144,7 @@ enum SelfCheck {
             return false
         }
         let model = AppModel()
-        for title in ["年末大決算! 今年の我々の失敗を振り返ろう!! ~ AI 駆動 & AI-DLC 編 ~", "短い題名のセッション"] {
+        for title in ["二行になるくらい長い題名を付けたセッションの見え方を確かめるための題名 ~ その 1 ~", "短い題名のセッション"] {
             var session = Session(title: title)
             session.duration = 936
             session.speaker = "登壇 太郎"
@@ -199,7 +199,7 @@ enum SelfCheck {
         model.debugMarkRecording(target.id)
         ok = await report("1-recording") && ok
         var typed = ""
-        for character in "AIエージェントにすべての仕事をまかせる〜会計処理からAI駆動開発までAIにまかせた話〜" {
+        for character in "録音しながら打ち込んだ長い題名〜一覧で二行に折り返して末尾が省略されるくらいの長さにしたもの〜" {
             typed.append(character)
             let title = typed
             model.store.update(target.id) { $0.title = title }
@@ -228,7 +228,7 @@ enum SelfCheck {
             return false
         }
         let model = AppModel()
-        var session = Session(title: "AIエージェントにすべての仕事をまかせる〜会計処理からAI駆動開発まで")
+        var session = Session(title: "詳細画面の見出しに収まりきらないくらい長い題名を付けたセッションの見え方を確かめる")
         session.duration = 1184
         session.speaker = "登壇 太郎"
         session.segments = [TranscriptSegment(start: 0, text: "本日はお集まりいただきありがとうございます。")]
