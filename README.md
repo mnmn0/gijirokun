@@ -13,12 +13,23 @@
 - 録音は、文字起こしが済むと自動で消す(設定で残すこともできる。残した場合は再生と文字起こしのやり直しができる)。
 - **バックアップ**: ライブラリを iCloud Drive などのフォルダへ自動でコピーし、世代を選んで復元できる(設定でオンにする)。
 
+## 入手
+
+ビルドせずに使うときは、[Releases](https://github.com/mnmn0/gijirokun/releases/latest) から `Gijirokun-<バージョン>-macos-arm64.zip` をダウンロードする。
+
+1. zip を開き、出てきた「ぎじろくん」を「アプリケーション」フォルダへ移す。
+2. 初めて開くときだけ、macOS の確認を通す。このアプリは Apple の公証を受けていないため、ダウンロードしたものを最初に開くと macOS が止める。次のどちらかで開ける。
+   - 一度開いて警告を閉じたあと、「システム設定」→「プライバシーとセキュリティ」の下の方にある「このまま開く」を押す。
+   - または、ターミナルで `xattr -dr com.apple.quarantine /Applications/ぎじろくん.app` を実行する。
+
+録音・文字起こし・日本語訳は、これだけで動く。補正と要約には、さらに Node.js と Codex へのログインが必要(下の「必要なもの」)。
+
 ## 必要なもの
 
 - macOS 26 以降(Apple シリコン)
-- Swift 6.2 以降(Xcode または Command Line Tools)
-- Node.js 18 以降(要約に使う Codex SDK の実行用)
+- Node.js 18 以降(補正と要約に使う Codex SDK の実行用)
 - Codex へのログイン(`codex login`)。補正と要約のときだけ使う。
+- 自分でビルドするときは、Swift 6.2 以降(Xcode または Command Line Tools)
 
 ## ビルドと起動
 
@@ -30,6 +41,19 @@ scripts/build-app.sh --open
 Codex 本体ごとアプリに同梱するため、アプリは約 370 MB になる。
 
 初めて録音するときにマイクの使用許可を求められる。署名はアドホックなので、ビルドし直すと再度確認されることがある。
+
+### リリースの作り方
+
+バージョンは `Resources/Info.plist` の `CFBundleShortVersionString` で決める。上げてコミット・push したあと、次を実行する。
+
+```bash
+scripts/release.sh            # 配布用の zip を作って確かめるだけ(公開しない)
+scripts/release.sh --publish  # 確かめたうえで、タグ v<バージョン> のリリースを作って zip を載せる
+```
+
+zip は、ふだん使う `build/ぎじろくん.app` とは別の `build/release/` に作ったアプリから作る。
+展開して署名と動作を確かめ、アプリ本体にビルドした Mac のパスが残っていないことも見る。
+OpenAI の Codex(Apache-2.0)を npm の配布物のまま同梱している。
 
 ## 使い方
 
@@ -83,6 +107,7 @@ Sources/Gijirokun/
   Views/                  画面
 codex-helper/summarize.mjs  Codex SDK(TypeScript)を呼ぶ Node スクリプト
 scripts/build-app.sh        .app の組み立て
+scripts/release.sh          配布用の zip 作りと GitHub リリース
 scripts/make-icon.sh        アイコンの作り直し
 ```
 

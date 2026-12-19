@@ -2,10 +2,11 @@
 # ぎじろくんをビルドして build/ぎじろくん.app を作る。
 #   scripts/build-app.sh          リリースビルド
 #   scripts/build-app.sh --open   ビルド後に起動する
+# 出力先は GIJIROKUN_BUILD_DIR で変えられる(既定は build)。起動中のアプリを置き換えずに作りたいときに使う。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-APP="build/ぎじろくん.app"
+APP="${GIJIROKUN_BUILD_DIR:-build}/ぎじろくん.app"
 HELPER="codex-helper"
 
 echo "==> Swift をビルド"
@@ -25,6 +26,8 @@ echo "==> $APP を組み立て"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Gijirokun"
+# デバッグ用の情報を落とす。ビルドした Mac のフォルダ名(ユーザー名を含む)が配布物に残らないようにする。
+strip -S -x "$APP/Contents/MacOS/Gijirokun"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Codex SDK と Codex 本体(node_modules)ごと同梱する。
