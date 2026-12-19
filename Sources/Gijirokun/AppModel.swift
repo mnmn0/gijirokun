@@ -560,6 +560,7 @@ final class AppModel {
         let options = codexOptions
         // 紐付けた PDF スライドの文字も、内容の資料として渡す。
         let slideURLs = session.slides.compactMap { store.url(for: $0, in: id) }
+            .filter { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }
         summarizing[id] = slideURLs.isEmpty ? "Codex を起動しています…" : "スライドを読んでいます…"
 
         summaryTasks[id] = Task {
@@ -571,6 +572,7 @@ final class AppModel {
                         from: slideURLs, limit: SlideTextExtractor.summaryLimit, pageMarkers: true)
                 }.value
                 guard !Task.isCancelled else { return }
+                summarizing[id] = "Codex を起動しています…"
                 let result = try await CodexSummarizer.summarize(
                     session: session, folderName: folderName, slideText: slideText, options: options,
                     onProgress: { text in
