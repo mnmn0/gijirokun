@@ -16,6 +16,9 @@ struct SessionListView: View {
                     .contextMenu { menu(for: session) }
             }
         }
+        // 表示したあとで加わった行は、題名や登壇者が変わっても高さが作成時のまま固定されてしまう
+        // (macOS 26 の List)。行の増減があったら一覧を作り直して、どの行も高さが追従するようにする。
+        .id(sessions.map(\.id))
         .overlay {
             if sessions.isEmpty {
                 if model.searchText.isEmpty {

@@ -118,6 +118,9 @@ final class AppModel {
 
     func isRecording(_ id: UUID) -> Bool { recordingSessionID == id }
 
+    /// 開発用(--render-list): 録音せずに、一覧の「録音中」の見た目だけを出す。
+    func debugMarkRecording(_ id: UUID?) { recordingSessionID = id }
+
     func toggleRecording() {
         switch recordingPhase {
         case .idle: startRecording()

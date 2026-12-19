@@ -98,4 +98,12 @@ GIJIROKUN_DATA_DIR=/tmp/gijirokun-test GIJIROKUN_HELPER_DIR=codex-helper .build/
 .build/debug/Gijirokun --render-markdown summary.md out.png
 ```
 
+セッション一覧の行が見切れないかは、画面外のウインドウに本番と同じ画面を作って確かめられる。
+録音中の行を加え、題名と登壇者を変えながら、行の枠と中身の高さを出す(見切れがあれば終了コード 1)。
+`<接頭辞>-<段階>.png` に画面も書き出す。
+
+```bash
+GIJIROKUN_DATA_DIR=/tmp/gijirokun-test .build/debug/Gijirokun --render-list /tmp/list
+```
+
 `GIJIROKUN_DATA_DIR` はアプリの起動時にも効く(`open --env GIJIROKUN_DATA_DIR=... build/ぎじろくん.app`)。

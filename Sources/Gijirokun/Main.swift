@@ -17,6 +17,16 @@ enum Main {
             }
             dispatchMain()
         }
+        if arguments.first == "--render-list", arguments.count == 2 {
+            // 開発用: セッション一覧を画面外のウインドウに描き、題名を変える前後を PNG にする。
+            //   GIJIROKUN_DATA_DIR=<試験用の保存先> Gijirokun --render-list <出力の接頭辞>
+            let application = NSApplication.shared
+            application.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                exit(await SelfCheck.renderList(to: arguments[1]) ? 0 : 1)
+            }
+            application.run()
+        }
         if arguments.first == "--check" {
             // 開発用: 画面を出さずに、音声ファイルの文字起こし → 翻訳 → 要約 → Markdown を通しで試す。
             //   Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]
@@ -104,6 +114,91 @@ enum SelfCheck {
             let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
         else { return false }
         return (try? png.write(to: URL(fileURLWithPath: output))) != nil
+    }
+
+    /// 一覧の行の高さが、表示したあとの題名や登壇者の変更に追従するかを確かめる。
+    /// 本番と同じ 3 列の画面を画面外のウインドウに作り、行の枠と中身の高さを数値で出す。
+    static func renderList(to prefix: String) async -> Bool {
+        guard ProcessInfo.processInfo.environment["GIJIROKUN_DATA_DIR"]?.isEmpty == false else {
+            print("--render-list には GIJIROKUN_DATA_DIR(試験用の保存先)の指定が必要です")
+            return false
+        }
+        let model = AppModel()
+        for title in ["年末大決算! 今年の我々の失敗を振り返ろう!! ~ AI 駆動 & AI-DLC 編 ~", "短い題名のセッション"] {
+            var session = Session(title: title)
+            session.duration = 936
+            session.speaker = "登壇 太郎"
+            model.store.add(session)
+        }
+        let target = Session(title: "新しいセッション")
+
+        let host = NSHostingView(
+            rootView: ContentView().environment(model).environment(\.colorScheme, .light))
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 1240, height: 780),
+            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+
+        func tables(in view: NSView) -> [NSTableView] {
+            var found = (view as? NSTableView).map { [$0] } ?? []
+            for child in view.subviews { found += tables(in: child) }
+            return found
+        }
+
+        /// 行の枠より中身が大きければ、見切れている。
+        func report(_ name: String) async -> Bool {
+            try? await Task.sleep(for: .milliseconds(900))
+            host.layoutSubtreeIfNeeded()
+            var clipped = false
+            // サイドバー(左端)の一覧は除く。
+            for table in tables(in: host) {
+                guard let origin = table.superview?.convert(table.frame.origin, to: nil), origin.x > 150 else { continue }
+                print("[\(name)] \(type(of: table)) 行数 \(table.numberOfRows) / 表示範囲 y=\(Int(table.visibleRect.minY)) 高さ \(Int(table.visibleRect.height))")
+                for row in 0..<table.numberOfRows {
+                    let rect = table.rect(ofRow: row)
+                    let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+                    let content = cell?.fittingSize.height ?? -1
+                    let mark = content > rect.height + 0.5 ? "  ← 見切れ" : ""
+                    if content > rect.height + 0.5 { clipped = true }
+                    print(String(format: "   行%d: 枠 y=%.0f 高さ %.1f / 中身 %.1f%@", row, rect.minY, rect.height, content, mark))
+                }
+            }
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+            }
+            return !clipped
+        }
+
+        // 実際の使い方に合わせる: 一覧を表示したあとで録音中の行が加わり、録音中に題名を 1 文字ずつ打ち込む。
+        var ok = await report("0-initial")
+        model.store.add(target)
+        model.selectedSessionID = target.id
+        model.debugMarkRecording(target.id)
+        ok = await report("1-recording") && ok
+        var typed = ""
+        for character in "AIエージェントにすべての仕事をまかせる〜会計処理からAI駆動開発までAIにまかせた話〜" {
+            typed.append(character)
+            let title = typed
+            model.store.update(target.id) { $0.title = title }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        ok = await report("2-long-title") && ok
+        model.store.update(target.id) { $0.speaker = "登壇 花子" }
+        ok = await report("3-speaker") && ok
+        model.selectedSessionID = nil
+        ok = await report("4-deselected") && ok
+        model.debugMarkRecording(nil)
+        ok = await report("5-stopped") && ok
+        // 前からあった行の題名を伸ばした場合も見る。
+        if let existing = model.store.sessions(in: .all).first(where: { $0.title == "短い題名のセッション" }) {
+            model.store.update(existing.id) { $0.title = "短い題名だったセッションの題名を、あとから 2 行になるまで長くした場合" }
+            ok = await report("6-existing-row") && ok
+        }
+        print(ok ? "見切れなし" : "見切れあり")
+        return ok
     }
 
     /// アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 要約 → 書き出し)を、画面なしで通す。
