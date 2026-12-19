@@ -4,6 +4,7 @@
 
 - **録音と文字起こし**: 録音しながらその場で文字にする。日本語と英語に対応。音声は Mac の中だけで処理する(`SpeechAnalyzer`)。
 - **日本語訳**: 英語のセッションは、macOS 標準のオンデバイス翻訳(Translation フレームワーク)で日本語訳を添える。
+- **補正**: 文字起こしの誤認識(同音異義語、固有名詞の表記、句読点)を Codex に文脈から直させる。紐付けた PDF スライドの文字も手がかりにする。補正前の本文は残るので、見比べたり戻したりできる。
 - **要約**: Codex SDK で「セッション概要・要点・内容の詳細・キーワード・学び」を日本語でまとめる。
 - **フォルダ**: カンファレンスやイベントごとにセッションをまとめる。ドラッグ&ドロップで移動できる。
 - **スライド**: セッションに PDF などのファイルや URL を紐付ける。
@@ -15,7 +16,7 @@
 - macOS 26 以降(Apple シリコン)
 - Swift 6.2 以降(Xcode または Command Line Tools)
 - Node.js 18 以降(要約に使う Codex SDK の実行用)
-- Codex へのログイン(`codex login`)。要約のときだけ使う。
+- Codex へのログイン(`codex login`)。補正と要約のときだけ使う。
 
 ## ビルドと起動
 
@@ -32,10 +33,11 @@ Codex 本体ごとアプリに同梱するため、アプリは約 370 MB にな
 
 1. ツールバーで言語(日本語/英語)を選び、「録音」(⌘R)で録音を始める。
 2. もう一度押して停止する。英語なら日本語訳が付く。
-3. 「要約」で Codex にまとめさせる。題名も内容に合わせて付け直される(自分で題名を書き換えたあとは上書きしない)。
-4. 「書き出す」で Markdown にする。
+3. 誤認識が気になるときは「補正」で Codex に直させる。スライドを先に紐付けておくと固有名詞が合いやすい。
+4. 「要約」で Codex にまとめさせる。題名も内容に合わせて付け直される(自分で題名を書き換えたあとは上書きしない)。
+5. 「書き出す」で Markdown にする。
 
-設定(⌘,)で、自動要約、Codex のモデル、node の場所、要約への追加の指示を変えられる。
+設定(⌘,)で、自動補正、自動要約、Codex のモデル、node の場所、要約への追加の指示を変えられる。
 
 ## データの保存先
 
@@ -45,7 +47,7 @@ Codex 本体ごとアプリに同梱するため、アプリは約 370 MB にな
 - `Recordings/`: 録音(m4a)
 - `Attachments/`: 紐付けたスライドのファイル
 
-文字起こしと翻訳は Mac の外に出ない。要約するときだけ、文字起こしの全文を Codex(OpenAI)へ送る。
+文字起こしと翻訳は Mac の外に出ない。補正と要約のときだけ、文字起こしの全文を Codex(OpenAI)へ送る(補正では PDF スライドの文字も送る)。
 
 ## 構成
 
@@ -54,6 +56,7 @@ Sources/Gijirokun/
   Transcription.swift     録音、SpeechAnalyzer による文字起こし
   Translator.swift        オンデバイス翻訳
   CodexSummarizer.swift   要約の指示文と、Codex SDK ヘルパーの起動
+  TranscriptCorrector.swift  文字起こしの補正(区切りごとに本文だけ差し替える)
   LibraryStore.swift      保存と読み込み
   MarkdownExporter.swift  Markdown 書き出し
   AppModel.swift          画面の状態と処理の進行
@@ -81,11 +84,17 @@ swift build
 GIJIROKUN_HELPER_DIR=codex-helper .build/debug/Gijirokun --check talk.m4a en-US --summarize
 ```
 
-`--app` は、アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 要約 → フォルダ書き出し)を通す。
+`--app` は、アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 補正 → 要約 → フォルダ書き出し)を通す。`--slide <PDF>` を付けると、補正の手がかりとしてスライドを紐付ける。
 本番のライブラリを汚さないよう、試験用の保存先を `GIJIROKUN_DATA_DIR` で指定する。
 
 ```bash
 GIJIROKUN_DATA_DIR=/tmp/gijirokun-test GIJIROKUN_HELPER_DIR=codex-helper .build/debug/Gijirokun --check talk.m4a en-US --app
+```
+
+要約の表示(Markdown)は画像にして確かめられる。
+
+```bash
+.build/debug/Gijirokun --render-markdown summary.md out.png
 ```
 
 `GIJIROKUN_DATA_DIR` はアプリの起動時にも効く(`open --env GIJIROKUN_DATA_DIR=... build/ぎじろくん.app`)。

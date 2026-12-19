@@ -9,6 +9,14 @@ enum Main {
         signal(SIGPIPE, SIG_IGN)
 
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--render-markdown", arguments.count == 3 {
+            // 開発用: 要約の表示(Markdown)を画像にして見た目を確かめる。
+            //   Gijirokun --render-markdown <入力.md> <出力.png>
+            Task { @MainActor in
+                exit(SelfCheck.renderMarkdown(from: arguments[1], to: arguments[2]) ? 0 : 1)
+            }
+            dispatchMain()
+        }
         if arguments.first == "--check" {
             // 開発用: 画面を出さずに、音声ファイルの文字起こし → 翻訳 → 要約 → Markdown を通しで試す。
             //   Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]
@@ -26,12 +34,18 @@ enum Main {
 enum SelfCheck {
     static func run(_ arguments: [String]) async -> Bool {
         guard arguments.count >= 2, let language = SpokenLanguage(rawValue: arguments[1]) else {
-            print("使い方: Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app]")
+            print("使い方: Gijirokun --check <音声ファイル> <ja-JP|en-US> [--summarize | --live | --app [--slide <PDF>]]")
             return false
         }
         let url = URL(fileURLWithPath: arguments[0])
         if arguments.contains("--live") { return await runLive(url: url, language: language) }
-        if arguments.contains("--app") { return await runApp(url: url, language: language) }
+        if arguments.contains("--app") {
+            // --slide <PDF> を付けると、補正の前にスライドとして紐付ける。
+            let slide = arguments.firstIndex(of: "--slide").flatMap { index in
+                arguments.indices.contains(index + 1) ? URL(fileURLWithPath: arguments[index + 1]) : nil
+            }
+            return await runApp(url: url, language: language, slide: slide)
+        }
         let collected = Collector()
         do {
             try await FileTranscriber.transcribe(
@@ -77,9 +91,24 @@ enum SelfCheck {
         }
     }
 
+    static func renderMarkdown(from input: String, to output: String) -> Bool {
+        guard let markdown = try? String(contentsOfFile: input, encoding: .utf8) else { return false }
+        let view = MarkdownView(markdown: markdown)
+            .frame(width: 780, alignment: .leading)
+            .padding(24)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: output))) != nil
+    }
+
     /// アプリ本体と同じ手順(取り込み → 文字起こし → 日本語訳 → 要約 → 書き出し)を、画面なしで通す。
     /// 本番のライブラリを汚さないよう、GIJIROKUN_DATA_DIR の指定を必須にしている。
-    private static func runApp(url: URL, language: SpokenLanguage) async -> Bool {
+    private static func runApp(url: URL, language: SpokenLanguage, slide: URL?) async -> Bool {
         guard ProcessInfo.processInfo.environment["GIJIROKUN_DATA_DIR"]?.isEmpty == false else {
             print("--app には GIJIROKUN_DATA_DIR(試験用の保存先)の指定が必要です")
             return false
@@ -90,7 +119,9 @@ enum SelfCheck {
 
         func settle(_ label: String) async {
             var waited = 0.0
-            while !(model.transcribing.isEmpty && model.translating.isEmpty && model.summarizing.isEmpty) {
+            while !(model.transcribing.isEmpty && model.translating.isEmpty && model.summarizing.isEmpty
+                && model.correcting.isEmpty)
+            {
                 try? await Task.sleep(for: .milliseconds(200))
                 waited += 0.2
                 if waited > 600 { print("時間切れ: \(label)"); return }
@@ -102,8 +133,24 @@ enum SelfCheck {
             return false
         }
         await settle("文字起こし")
+        if let slide {
+            do { try model.store.addSlideFile(slide, to: id) } catch { print("失敗: \(error.localizedDescription)") }
+        }
+
         model.translate(id)
         await settle("日本語訳")
+
+        // 補正: 依頼が複数回に分かれるよう、1 回あたりの量を小さくして通す。
+        model.correctionChunkCharacters = 500
+        model.correctTranscript(id)
+        await settle("補正")
+        let corrected = model.store.session(id)?.segments.filter { $0.originalText != nil } ?? []
+        print("補正した区切り: \(corrected.count) / \(model.store.session(id)?.segments.count ?? 0)")
+        for segment in corrected.prefix(6) {
+            print("  前: \(segment.originalText ?? "")\n  後: \(segment.text)")
+        }
+        // 補正で本文が変わると日本語訳も作り直されるので、それが済むのを待つ。
+        await settle("補正後の日本語訳")
         model.summarize(id)
         await settle("要約")
 

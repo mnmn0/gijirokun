@@ -4,6 +4,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.language) private var language = SpokenLanguage.japanese.rawValue
     @AppStorage(SettingsKey.autoTranslate) private var autoTranslate = true
     @AppStorage(SettingsKey.autoSummarize) private var autoSummarize = false
+    @AppStorage(SettingsKey.autoCorrect) private var autoCorrect = false
     @AppStorage(SettingsKey.codexModel) private var codexModel = ""
     @AppStorage(SettingsKey.nodePath) private var nodePath = ""
     @AppStorage(SettingsKey.extraInstructions) private var extraInstructions = ""
@@ -23,7 +24,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("要約(Codex)") {
+            Section("補正と要約(Codex)") {
+                Toggle("録音・取り込みが終わったら自動で文字起こしを補正する", isOn: $autoCorrect)
                 Toggle("録音・取り込みが終わったら自動で要約する", isOn: $autoSummarize)
                 TextField("モデル", text: $codexModel, prompt: Text("Codex の既定のモデル"))
                 TextField("node の場所", text: $nodePath, prompt: Text("自動で探す"))
@@ -41,7 +43,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("要約するときは、文字起こしの全文を Codex(OpenAI)へ送信します。")
+                Text("補正と要約のときは、文字起こしの全文を Codex(OpenAI)へ送信します。補正では、紐付けた PDF スライドの文字も表記の手がかりとして送ります。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

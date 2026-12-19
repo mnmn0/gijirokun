@@ -7,6 +7,7 @@ struct SessionDetailView: View {
     enum Tab: Hashable { case summary, transcript }
     @State private var tab: Tab = .transcript
     @State private var isEditingSummary = false
+    @State private var showingOriginal = false
     @State private var confirmingDelete = false
 
     var body: some View {
@@ -44,6 +45,13 @@ struct SessionDetailView: View {
                         Toggle("編集", isOn: $isEditingSummary)
                             .toggleStyle(.button)
                     }
+                    if tab == .transcript, session.hasCorrections {
+                        Label("Codex で補正済み", systemImage: "wand.and.stars")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Toggle("補正前を表示", isOn: $showingOriginal)
+                            .toggleStyle(.button)
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -54,7 +62,7 @@ struct SessionDetailView: View {
 
             switch tab {
             case .summary: summaryTab(session)
-            case .transcript: TranscriptView(session: session)
+            case .transcript: TranscriptView(session: session, showingOriginal: showingOriginal && session.hasCorrections)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -108,7 +116,12 @@ struct SessionDetailView: View {
 
     private func canSummarize(_ session: Session) -> Bool {
         session.hasTranscript && model.summarizing[sessionID] == nil && !model.isRecording(sessionID)
-            && model.transcribing[sessionID] == nil
+            && model.transcribing[sessionID] == nil && model.correcting[sessionID] == nil
+    }
+
+    private func canCorrect(_ session: Session) -> Bool {
+        session.hasTranscript && model.correcting[sessionID] == nil && !model.isRecording(sessionID)
+            && model.transcribing[sessionID] == nil && model.summarizing[sessionID] == nil
     }
 
     // MARK: - ツールバー
@@ -116,6 +129,15 @@ struct SessionDetailView: View {
     @ToolbarContentBuilder
     private func toolbar(_ session: Session) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                model.correctTranscript(sessionID)
+            } label: {
+                Label(session.hasCorrections ? "再補正" : "補正", systemImage: "wand.and.stars")
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(!canCorrect(session))
+            .help("Codex で文字起こしの誤認識を文脈から直す")
+
             Button {
                 model.summarize(sessionID)
             } label: {
@@ -142,6 +164,9 @@ struct SessionDetailView: View {
                     }
                 }
                 .disabled(audioURL == nil || model.isRecording(sessionID) || model.transcribing[sessionID] != nil)
+
+                Button("補正前の文字起こしに戻す") { model.revertCorrection(sessionID) }
+                    .disabled(!session.hasCorrections || model.correcting[sessionID] != nil)
 
                 if session.language.needsTranslation {
                     Button("日本語訳を作り直す") { model.translate(sessionID, redo: true) }
@@ -343,6 +368,15 @@ private struct StatusBanners: View {
                     Button("中止") { model.cancelTranscription(id) }
                 }
             }
+            if let status = model.correcting[id] {
+                banner {
+                    ProgressView().controlSize(.small)
+                    Text("文字起こしを補正中: \(status)")
+                        .lineLimit(1)
+                    Spacer()
+                    Button("中止") { model.cancelCorrection(id) }
+                }
+            }
             if model.translating.contains(id) {
                 banner {
                     ProgressView().controlSize(.small)
@@ -470,6 +504,7 @@ private struct PlayerBar: View {
 private struct TranscriptView: View {
     @Environment(AppModel.self) private var model
     let session: Session
+    var showingOriginal = false
 
     var body: some View {
         let isRecording = model.isRecording(session.id)
@@ -494,7 +529,7 @@ private struct TranscriptView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(session.segments) { segment in
-                            SegmentRow(segment: segment, canPlay: audioURL != nil) {
+                            SegmentRow(segment: segment, showingOriginal: showingOriginal, canPlay: audioURL != nil) {
                                 if let audioURL { model.player.play(audioURL, from: segment.start) }
                             }
                         }
@@ -525,6 +560,7 @@ private struct TranscriptView: View {
 
 private struct SegmentRow: View {
     let segment: TranscriptSegment
+    var showingOriginal = false
     let canPlay: Bool
     let play: () -> Void
 
@@ -541,14 +577,15 @@ private struct SegmentRow: View {
             .help(canPlay ? "ここから再生" : "")
 
             VStack(alignment: .leading, spacing: 5) {
+                let text = showingOriginal ? (segment.originalText ?? segment.text) : segment.text
                 if let translation = segment.translation, !translation.isEmpty {
                     // 英語セッションは原文を控えめに、日本語訳を本文として見せる。
-                    Text(segment.text)
+                    Text(text)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text(translation)
                 } else {
-                    Text(segment.text)
+                    Text(text)
                 }
             }
             .lineSpacing(3)

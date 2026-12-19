@@ -27,6 +27,8 @@ struct TranscriptSegment: Codable, Identifiable, Hashable {
     var text: String
     /// 日本語訳(英語セッションのみ)。
     var translation: String?
+    /// Codex で補正した場合の、補正前の認識結果。未補正なら nil。
+    var originalText: String?
 }
 
 /// セッションに紐付けたスライド。取り込んだファイルか、Web 上の URL。
@@ -67,6 +69,9 @@ struct Session: Codable, Identifiable, Hashable {
     }
 
     var hasTranscript: Bool { !segments.isEmpty }
+
+    /// Codex による補正が入っているか。
+    var hasCorrections: Bool { segments.contains { $0.originalText != nil } }
 }
 
 extension Session {

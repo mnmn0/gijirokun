@@ -9,6 +9,7 @@ enum SettingsKey {
     static let language = "language"
     static let autoTranslate = "autoTranslate"
     static let autoSummarize = "autoSummarize"
+    static let autoCorrect = "autoCorrect"
     static let codexModel = "codexModel"
     static let nodePath = "nodePath"
     static let extraInstructions = "extraInstructions"
@@ -53,6 +54,7 @@ final class AppModel {
 
     // セッションごとの処理
     private(set) var summarizing: [UUID: String] = [:]
+    private(set) var correcting: [UUID: String] = [:]
     private(set) var transcribing: [UUID: Double] = [:]
     private(set) var translating: Set<UUID> = []
     /// 値が入ると、翻訳モデルのダウンロード確認をシステムが表示する。
@@ -63,6 +65,9 @@ final class AppModel {
     @ObservationIgnored private var eventContinuation: AsyncStream<TranscriptEvent>.Continuation?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var summaryTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var correctionTasks: [UUID: Task<Void, Never>] = [:]
+    /// 補正を Codex へ依頼する 1 回あたりの文字数。
+    @ObservationIgnored var correctionChunkCharacters = TranscriptCorrector.defaultChunkCharacters
     @ObservationIgnored private var transcriptionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var translationTasks: [UUID: Task<Void, Never>] = [:]
     /// 翻訳中に新しい区切りが届いたら、終わったあとでもう一度回す。
@@ -86,6 +91,7 @@ final class AppModel {
     }
     private var autoTranslate: Bool { defaults.object(forKey: SettingsKey.autoTranslate) as? Bool ?? true }
     private var autoSummarize: Bool { defaults.bool(forKey: SettingsKey.autoSummarize) }
+    private var autoCorrect: Bool { defaults.bool(forKey: SettingsKey.autoCorrect) }
     private var codexOptions: CodexSummarizer.Options {
         CodexSummarizer.Options(
             model: defaults.string(forKey: SettingsKey.codexModel) ?? "",
@@ -213,8 +219,112 @@ final class AppModel {
     /// 文字起こしが出そろったあとの自動処理。
     private func afterTranscription(_ id: UUID) {
         guard let session = store.session(id), session.hasTranscript else { return }
+        if autoCorrect {
+            // 補正が済んでから、直した本文で翻訳と要約をする。
+            correctTranscript(id, thenContinue: true)
+        } else {
+            continueAfterCorrection(id)
+        }
+    }
+
+    private func continueAfterCorrection(_ id: UUID) {
         if autoTranslate { translate(id, automatic: true) }
         if autoSummarize { summarize(id) }
+    }
+
+    // MARK: - 文字起こしの補正
+
+    /// Codex に誤認識を文脈から直させる。補正前の本文は残すので、あとで戻せる。
+    /// - Parameter thenContinue: 終わったら自動の翻訳・要約へ進むか(録音・取り込み直後の自動処理用)。
+    func correctTranscript(_ id: UUID, thenContinue: Bool = false) {
+        guard let session = store.session(id), session.hasTranscript, correcting[id] == nil,
+            !isRecording(id), transcribing[id] == nil
+        else { return }
+        let folderName = store.folder(session.folderID)?.name
+        let options = codexOptions
+        let chunkCharacters = correctionChunkCharacters
+
+        // 固有名詞の手がかり: 既にある要約と、紐付けた PDF スライドの文字。
+        var reference = SlideTextExtractor.text(from: session.slides.compactMap { store.url(for: $0, in: id) })
+        if !session.summary.isEmpty {
+            reference = "【これまでの要約】\n\(String(session.summary.prefix(2000)))\n\n" + reference
+        }
+        correcting[id] = "Codex を起動しています…"
+
+        correctionTasks[id] = Task {
+            var failure: Error?
+            var changed = false
+            do {
+                try await TranscriptCorrector.correct(
+                    session: session, folderName: folderName, reference: reference, options: options,
+                    chunkCharacters: chunkCharacters,
+                    onChunk: { corrections, done, total in
+                        await MainActor.run {
+                            guard !Task.isCancelled, self.correcting[id] != nil else { return }
+                            if self.apply(corrections, to: id) { changed = true }
+                            self.correcting[id] = "\(done)/\(total) まで完了"
+                        }
+                    })
+            } catch {
+                failure = error
+            }
+            guard !Task.isCancelled else { return }
+            correcting[id] = nil
+            correctionTasks[id] = nil
+            store.saveNow()
+            if let failure { present("文字起こしを補正できませんでした", failure) }
+
+            // 本文が変わったら、日本語訳も作り直す。
+            let hasTranslations = store.session(id)?.segments.contains { $0.translation != nil } ?? false
+            if changed, hasTranslations { translate(id, redo: true, automatic: thenContinue) }
+            if thenContinue { continueAfterCorrection(id) }
+        }
+    }
+
+    /// 補正結果を書き込む。1 つでも本文が変わったら true。
+    private func apply(_ corrections: [TranscriptCorrector.Correction], to id: UUID) -> Bool {
+        var changed = false
+        store.update(id) { session in
+            for correction in corrections {
+                guard let index = session.segments.firstIndex(where: { $0.id == correction.segmentID }) else { continue }
+                let original = session.segments[index].originalText ?? session.segments[index].text
+                if correction.text == original {
+                    // 直す所がなかった区切りは、未補正の状態へ戻す。
+                    if session.segments[index].originalText != nil {
+                        session.segments[index].text = original
+                        session.segments[index].originalText = nil
+                        changed = true
+                    }
+                } else if session.segments[index].text != correction.text {
+                    session.segments[index].originalText = original
+                    session.segments[index].text = correction.text
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    func cancelCorrection(_ id: UUID) {
+        correctionTasks[id]?.cancel()
+        correctionTasks[id] = nil
+        correcting[id] = nil
+        store.saveNow()
+    }
+
+    /// 補正を取り消し、音声認識の結果そのままに戻す。
+    func revertCorrection(_ id: UUID) {
+        guard let session = store.session(id), session.hasCorrections, correcting[id] == nil else { return }
+        store.update(id) { session in
+            for index in session.segments.indices {
+                if let original = session.segments[index].originalText {
+                    session.segments[index].text = original
+                    session.segments[index].originalText = nil
+                }
+            }
+        }
+        store.saveNow()
+        if session.segments.contains(where: { $0.translation != nil }) { translate(id, redo: true) }
     }
 
     // MARK: - 音声ファイルの取り込みと文字起こしのやり直し
@@ -271,6 +381,7 @@ final class AppModel {
         else { return }
 
         cancelTranslation(id)
+        cancelCorrection(id)
         store.update(id) {
             if let newLanguage { $0.language = newLanguage }
             $0.segments = []
@@ -432,7 +543,9 @@ final class AppModel {
     // MARK: - 要約
 
     func summarize(_ id: UUID) {
-        guard let session = store.session(id), session.hasTranscript, summarizing[id] == nil else { return }
+        guard let session = store.session(id), session.hasTranscript, summarizing[id] == nil,
+            correcting[id] == nil
+        else { return }
         let folderName = store.folder(session.folderID)?.name
         let options = codexOptions
         summarizing[id] = "Codex を起動しています…"
@@ -482,6 +595,7 @@ final class AppModel {
     func deleteSession(_ id: UUID) {
         guard !isRecording(id), let session = store.session(id) else { return }
         cancelSummary(id)
+        cancelCorrection(id)
         cancelTranscription(id)
         cancelTranslation(id)
         if let url = store.audioURL(for: session), player.loadedURL == url { player.stop() }

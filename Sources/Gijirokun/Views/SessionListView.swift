@@ -112,6 +112,7 @@ private struct SessionRow: View {
 
     private var isBusy: Bool {
         model.summarizing[session.id] != nil || model.transcribing[session.id] != nil
+            || model.correcting[session.id] != nil
             || model.translating.contains(session.id)
     }
 }

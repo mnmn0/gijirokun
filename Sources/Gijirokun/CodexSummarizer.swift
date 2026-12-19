@@ -18,9 +18,9 @@ enum CodexError: LocalizedError {
         case .helperMissing(let path):
             "Codex SDK のヘルパーが見つかりません(\(path))。scripts/build-app.sh でアプリを作り直してください。"
         case .failed(let message):
-            "Codex での要約に失敗しました: \(message)"
+            "Codex での処理に失敗しました: \(message)"
         case .emptyResponse:
-            "Codex から要約が返ってきませんでした。"
+            "Codex から応答が返ってきませんでした。"
         }
     }
 }
@@ -39,19 +39,28 @@ enum CodexSummarizer {
         options: Options,
         onProgress: @escaping @Sendable (String) -> Void
     ) async throws -> SummaryResult {
+        let finalText = try await run(
+            prompt: prompt(for: session, folderName: folderName, extraInstructions: options.extraInstructions),
+            outputSchema: outputSchema, options: options, onProgress: onProgress)
+        return parse(finalText)
+    }
+
+    /// Codex に指示文を 1 つ渡し、最後の応答(`outputSchema` に沿った JSON 文字列)を返す。
+    static func run(
+        prompt: String,
+        outputSchema: [String: Any],
+        options: Options,
+        onProgress: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
         guard let node = await NodeLocator.locate(override: options.nodePath) else { throw CodexError.nodeNotFound }
         let script = try helperScript()
 
-        var request: [String: Any] = [
-            "prompt": prompt(for: session, folderName: folderName, extraInstructions: options.extraInstructions),
-            "outputSchema": outputSchema,
-        ]
+        var request: [String: Any] = ["prompt": prompt, "outputSchema": outputSchema]
         let model = options.model.trimmingCharacters(in: .whitespaces)
         if !model.isEmpty { request["model"] = model }
         let input = try JSONSerialization.data(withJSONObject: request)
 
-        let finalText = try await runHelper(node: node, script: script, input: input, onProgress: onProgress)
-        return parse(finalText)
+        return try await runHelper(node: node, script: script, input: input, onProgress: onProgress)
     }
 
     // MARK: - プロンプト

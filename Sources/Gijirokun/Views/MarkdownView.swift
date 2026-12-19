@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 要約表示用の簡易 Markdown 表示。見出し・箇条書き・引用・コードに対応する。
+/// 要約表示用の簡易 Markdown 表示。見出し・箇条書き・引用・コード・表に対応する。
 struct MarkdownView: View {
     let markdown: String
 
@@ -53,7 +53,45 @@ struct MarkdownView: View {
                 .padding(.bottom, 8)
         case .rule:
             Divider().padding(.vertical, 8)
+        case .table(let header, let rows):
+            table(header: header, rows: rows)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
         }
+    }
+
+    private func table(header: [String], rows: [[String]]) -> some View {
+        let columns = max(header.count, rows.map(\.count).max() ?? 0)
+        return Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(0..<columns, id: \.self) { column in
+                    cell(column < header.count ? header[column] : "")
+                        .fontWeight(.semibold)
+                }
+            }
+            .background(.quaternary.opacity(0.6))
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                Divider()
+                    .gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { column in
+                        cell(column < row.count ? row[column] : "")
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func cell(_ text: String) -> some View {
+        Text(Self.inline(text))
+            .lineSpacing(3)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private static func inline(_ text: String) -> AttributedString {
@@ -69,11 +107,13 @@ enum MarkdownBlock {
     case quote(String)
     case code(String)
     case rule
+    case table(header: [String], rows: [[String]])
 
     static func parse(_ markdown: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
         var code: [String]?
+        var tableLines: [String] = []
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
@@ -81,8 +121,21 @@ enum MarkdownBlock {
             paragraph = []
         }
 
+        func flushTable() {
+            guard !tableLines.isEmpty else { return }
+            blocks.append(table(from: tableLines))
+            tableLines = []
+        }
+
         for rawLine in markdown.components(separatedBy: .newlines) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
+            if code == nil, trimmed.hasPrefix("|") {
+                flushParagraph()
+                tableLines.append(trimmed)
+                continue
+            }
+            flushTable()
 
             if trimmed.hasPrefix("```") {
                 if let lines = code {
@@ -113,21 +166,53 @@ enum MarkdownBlock {
             } else if trimmed.hasPrefix(">") {
                 flushParagraph()
                 blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
-            } else if trimmed.hasPrefix("|") {
-                // 表は等幅でそのまま見せる。
-                flushParagraph()
-                if case .code(let previous)? = blocks.last, previous.hasPrefix("|") {
-                    blocks[blocks.count - 1] = .code(previous + "\n" + trimmed)
-                } else {
-                    blocks.append(.code(trimmed))
-                }
             } else {
                 paragraph.append(trimmed)
             }
         }
         if let lines = code { blocks.append(.code(lines.joined(separator: "\n"))) }
+        flushTable()
         flushParagraph()
         return blocks
+    }
+
+    /// `| a | b |` 形式の行の並びを表にする。2 行目の `|---|---|` は区切りなので捨てる。
+    private static func table(from lines: [String]) -> MarkdownBlock {
+        var rows = lines.map(cells)
+        let header = rows.removeFirst()
+        if let first = rows.first, !first.isEmpty, first.allSatisfy(isSeparator) {
+            rows.removeFirst()
+        }
+        return .table(header: header, rows: rows)
+    }
+
+    private static func cells(_ line: String) -> [String] {
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        for character in line {
+            if escaped {
+                current.append(character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "|" {
+                cells.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        cells.append(current)
+        // 行頭と行末の `|` の外側は空なので落とす。
+        if cells.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeFirst() }
+        if cells.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeLast() }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isSeparator(_ cell: String) -> Bool {
+        let core = cell.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+        return !core.isEmpty && core.allSatisfy { $0 == "-" }
     }
 
     private static func heading(_ line: String) -> MarkdownBlock? {
