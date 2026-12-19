@@ -1,0 +1,84 @@
+# ぎじろくん
+
+カンファレンスのセッションを Mac のマイクで録音し、文字起こし・日本語訳・要約までを行う macOS アプリ(SwiftUI)。
+
+- **録音と文字起こし**: 録音しながらその場で文字にする。日本語と英語に対応。音声は Mac の中だけで処理する(`SpeechAnalyzer`)。
+- **日本語訳**: 英語のセッションは、macOS 標準のオンデバイス翻訳(Translation フレームワーク)で日本語訳を添える。
+- **要約**: Codex SDK で「セッション概要・要点・内容の詳細・キーワード・学び」を日本語でまとめる。
+- **フォルダ**: カンファレンスやイベントごとにセッションをまとめる。ドラッグ&ドロップで移動できる。
+- **スライド**: セッションに PDF などのファイルや URL を紐付ける。
+- **Markdown 書き出し**: セッション単体(⌘E)、またはフォルダごと(⇧⌘E)。
+- 既存の音声ファイルの取り込み(⌘I)、録音の再生、文字起こしのやり直しもできる。
+
+## 必要なもの
+
+- macOS 26 以降(Apple シリコン)
+- Swift 6.2 以降(Xcode または Command Line Tools)
+- Node.js 18 以降(要約に使う Codex SDK の実行用)
+- Codex へのログイン(`codex login`)。要約のときだけ使う。
+
+## ビルドと起動
+
+```bash
+scripts/build-app.sh --open
+```
+
+`build/ぎじろくん.app` ができる。初回は Codex SDK(`codex-helper/node_modules`)を `npm install` で取得する。
+Codex 本体ごとアプリに同梱するため、アプリは約 370 MB になる。
+
+初めて録音するときにマイクの使用許可を求められる。署名はアドホックなので、ビルドし直すと再度確認されることがある。
+
+## 使い方
+
+1. ツールバーで言語(日本語/英語)を選び、「録音」(⌘R)で録音を始める。
+2. もう一度押して停止する。英語なら日本語訳が付く。
+3. 「要約」で Codex にまとめさせる。題名も内容に合わせて付け直される(自分で題名を書き換えたあとは上書きしない)。
+4. 「書き出す」で Markdown にする。
+
+設定(⌘,)で、自動要約、Codex のモデル、node の場所、要約への追加の指示を変えられる。
+
+## データの保存先
+
+`~/Library/Application Support/Gijirokun/`
+
+- `library.json`: セッションとフォルダ
+- `Recordings/`: 録音(m4a)
+- `Attachments/`: 紐付けたスライドのファイル
+
+文字起こしと翻訳は Mac の外に出ない。要約するときだけ、文字起こしの全文を Codex(OpenAI)へ送る。
+
+## 構成
+
+```
+Sources/Gijirokun/
+  Transcription.swift     録音、SpeechAnalyzer による文字起こし
+  Translator.swift        オンデバイス翻訳
+  CodexSummarizer.swift   要約の指示文と、Codex SDK ヘルパーの起動
+  LibraryStore.swift      保存と読み込み
+  MarkdownExporter.swift  Markdown 書き出し
+  AppModel.swift          画面の状態と処理の進行
+  Views/                  画面
+codex-helper/summarize.mjs  Codex SDK(TypeScript)を呼ぶ Node スクリプト
+scripts/build-app.sh        .app の組み立て
+scripts/make-icon.sh        アイコンの作り直し
+```
+
+Codex SDK は TypeScript 製で Swift 版がないため、アプリから Node のヘルパーを起動し、標準入出力でやり取りしている。
+
+## 開発用の確認
+
+画面を出さずに、音声ファイルで一連の処理を試せる。
+
+```bash
+swift build
+.build/debug/Gijirokun --check talk.m4a en-US               # 文字起こし → 日本語訳 → Markdown
+.build/debug/Gijirokun --check talk.m4a en-US --live        # 録音と同じ経路(逐次認識と m4a 保存)
+```
+
+要約まで通すときは、ヘルパーの場所を教える。
+
+```bash
+GIJIROKUN_HELPER_DIR=codex-helper .build/debug/Gijirokun --check talk.m4a en-US --summarize
+```
+
+`GIJIROKUN_DATA_DIR` を指定すると、保存先を差し替えて本番のライブラリに触れずに試せる。

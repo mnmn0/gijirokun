@@ -1,0 +1,13 @@
+{
+  "name": "gijirokun-codex-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ぎじろくんがセッション要約に使う Codex SDK の橋渡しスクリプト",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@openai/codex-sdk": "0.179.0"
+  }
+}
