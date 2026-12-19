@@ -159,6 +159,9 @@ final class AppModel {
     /// 開発用(--render-list): 録音せずに、一覧の「録音中」の見た目だけを出す。
     func debugMarkRecording(_ id: UUID?) { recordingSessionID = id }
 
+    /// 開発用(--render-detail): Codex を呼ばずに、「要約中」の見た目だけを出す。
+    func debugMarkSummarizing(_ id: UUID, _ status: String?) { summarizing[id] = status }
+
     func toggleRecording() {
         switch recordingPhase {
         case .idle: startRecording()

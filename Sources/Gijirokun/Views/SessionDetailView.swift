@@ -60,10 +60,15 @@ struct SessionDetailView: View {
 
             Divider()
 
-            switch tab {
-            case .summary: summaryTab(session)
-            case .transcript: TranscriptView(session: session, showingOriginal: showingOriginal && session.hasCorrections)
+            // 残りの領域いっぱいに広げる。「まだ要約がありません」などの案内が左上に寄らず、中央に来る。
+            Group {
+                switch tab {
+                case .summary: summaryTab(session)
+                case .transcript:
+                    TranscriptView(session: session, showingOriginal: showingOriginal && session.hasCorrections)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { tab = session.summary.isEmpty ? .transcript : .summary }
@@ -81,7 +86,20 @@ struct SessionDetailView: View {
 
     @ViewBuilder
     private func summaryTab(_ session: Session) -> some View {
-        if session.summary.isEmpty {
+        if session.summary.isEmpty, model.summarizing[sessionID] != nil {
+            // 要約の作成中は「まだありません」ではなく、進行中であることを見せる。
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.large)
+                Text("要約を作成しています…")
+                    .font(.title2.bold())
+                    .foregroundStyle(.secondary)
+                Text("終わると、ここに表示されます。長いセッションでは数分かかることがあります。")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(24)
+        } else if session.summary.isEmpty {
             ContentUnavailableView {
                 Label("まだ要約がありません", systemImage: "sparkles")
             } description: {

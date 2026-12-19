@@ -27,6 +27,16 @@ enum Main {
             }
             application.run()
         }
+        if arguments.first == "--render-detail", arguments.count == 2 {
+            // 開発用: セッションの詳細(要約タブ)を画面外のウインドウに描いて PNG にする。
+            //   GIJIROKUN_DATA_DIR=<試験用の保存先> Gijirokun --render-detail <出力の接頭辞>
+            let application = NSApplication.shared
+            application.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                exit(await SelfCheck.renderDetail(to: arguments[1]) ? 0 : 1)
+            }
+            application.run()
+        }
         if arguments.first == "--check-backup", arguments.count == 2 {
             // 開発用: バックアップと復元を、試験用のフォルダだけで通す。設定画面も PNG にする。
             //   GIJIROKUN_DATA_DIR=<試験用の保存先> GIJIROKUN_BACKUP_DIR=<試験用の控え> Gijirokun --check-backup <出力の接頭辞>
@@ -209,6 +219,62 @@ enum SelfCheck {
         }
         print(ok ? "見切れなし" : "見切れあり")
         return ok
+    }
+
+    /// 要約タブの 3 つの状態(まだ無い・作成中・ある)を、本番と同じ 3 列の画面で PNG にする。
+    static func renderDetail(to prefix: String) async -> Bool {
+        guard ProcessInfo.processInfo.environment["GIJIROKUN_DATA_DIR"]?.isEmpty == false else {
+            print("--render-detail には GIJIROKUN_DATA_DIR(試験用の保存先)の指定が必要です")
+            return false
+        }
+        let model = AppModel()
+        var session = Session(title: "AIエージェントにすべての仕事をまかせる〜会計処理からAI駆動開発まで")
+        session.duration = 1184
+        session.speaker = "登壇 太郎"
+        session.segments = [TranscriptSegment(start: 0, text: "本日はお集まりいただきありがとうございます。")]
+        model.store.add(session)
+        model.selectedSessionID = session.id
+
+        let host = NSHostingView(
+            rootView: ContentView().environment(model).environment(\.colorScheme, .light))
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 1240, height: 780),
+            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+
+        func segmentedControls(in view: NSView) -> [NSSegmentedControl] {
+            var found = (view as? NSSegmentedControl).map { [$0] } ?? []
+            for child in view.subviews { found += segmentedControls(in: child) }
+            return found
+        }
+        func snapshot(_ name: String) async -> Bool {
+            try? await Task.sleep(for: .milliseconds(900))
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+            return (try? png.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))) != nil
+        }
+
+        // 「要約 / 文字起こし」の切り替えを、要約の側にする。
+        try? await Task.sleep(for: .milliseconds(900))
+        guard let picker = segmentedControls(in: host).first(where: { $0.segmentCount == 2 }) else {
+            print("要約タブの切り替えが見つかりません")
+            return false
+        }
+        picker.selectedSegment = 0
+        picker.sendAction(picker.action, to: picker.target)
+
+        guard await snapshot("1-empty") else { return false }
+        model.debugMarkSummarizing(session.id, "Codex に送信しました")
+        guard await snapshot("2-summarizing") else { return false }
+        model.debugMarkSummarizing(session.id, nil)
+        model.store.update(session.id) {
+            $0.summary = "## セッション概要\n要約の本文がここに入ります。\n\n## 要点\n- 一つ目の要点\n- 二つ目の要点"
+            $0.summarizedAt = Date()
+        }
+        return await snapshot("3-summary")
     }
 
     /// バックアップ(世代・スライドの写し・自動の間隔・読めないライブラリの扱い)と復元を確かめる。

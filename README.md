@@ -132,4 +132,10 @@ GIJIROKUN_DATA_DIR=/tmp/gijirokun-test GIJIROKUN_BACKUP_DIR=/tmp/gijirokun-backu
 GIJIROKUN_DATA_DIR=/tmp/gijirokun-test .build/debug/Gijirokun --render-list /tmp/list
 ```
 
+要約タブの 3 つの状態(まだ無い・作成中・ある)も、同じ方法で `<接頭辞>-<状態>.png` に書き出せる。
+
+```bash
+GIJIROKUN_DATA_DIR=/tmp/gijirokun-test .build/debug/Gijirokun --render-detail /tmp/detail
+```
+
 `GIJIROKUN_DATA_DIR` はアプリの起動時にも効く(`open --env GIJIROKUN_DATA_DIR=... build/ぎじろくん.app`)。
